@@ -48,7 +48,7 @@ prueba-2/
    cp .env.example .env
    ```
    (En PowerShell también sirve `Copy-Item .env.example .env`.)
-3. Editá `.env` y cambiá como mínimo `POSTGRES_PASSWORD` y `SECRET_KEY`. Para generar una clave larga y aleatoria:
+3. Editá `.env` y cambiá como mínimo `POSTGRES_PASSWORD` y `SECRET_KEY`. Si querés generar una clave larga y aleatoria (opcional: sirve cualquier valor largo):
    ```
    python -c "import secrets; print(secrets.token_urlsafe(50))"
    ```
@@ -65,7 +65,7 @@ prueba-2/
 docker compose logs -f backend    # logs de un servicio (backend, frontend o db)
 docker compose down               # detiene y elimina los contenedores; conserva los datos
 docker compose down -v            # además borra el volumen de la base (empezar de cero)
-docker compose config             # valida el compose y muestra la configuración final
+docker compose config             # valida el compose y muestra la configuración final (con los valores del .env, secretos incluidos: no lo pegues en lugares públicos)
 ```
 
 **Qué comprobé:** el build de las dos imágenes, el registro y el inicio de sesión desde el navegador, y que, después de `docker compose down` y `docker compose up`, el usuario registrado sigue existiendo (se verificó en una ventana privada, porque el frontend guarda la sesión en el navegador).
@@ -75,6 +75,8 @@ docker compose config             # valida el compose y muestra la configuració
 - *`Copiá .env.example como .env`*: falta el archivo `.env` en `prueba-2/`.
 - *Los scripts `.sh` fallan en Linux (`bad interpreter`)*: tienen saltos de línea de Windows (CRLF). El repositorio incluye un `.gitattributes` que fuerza LF para `*.sh`, los Dockerfiles, `*.conf` y `*.yml`.
 - *Puerto 8080 ocupado*: cambiá el puerto publicado del servicio `frontend` en `docker-compose.yml`.
+- *Error 502 al abrir la página justo después de levantar*: el backend todavía está iniciando; esperá a que el log muestre `Listening at` y recargá.
+- *Error 502 después de recrear solo el backend* (por ejemplo, `docker compose up -d --build backend`): nginx conserva la dirección anterior del backend. Reiniciá el frontend con `docker compose restart frontend`.
 
 ## Decisiones de diseño
 
@@ -82,13 +84,13 @@ docker compose config             # valida el compose y muestra la configuració
 |---|---|
 | **Tres contenedores** (`db`, `backend`, `frontend`) | Cada uno tiene una responsabilidad y se puede escalar o reemplazar por separado. |
 | **El navegador habla con un solo origen** (nginx): `/` sirve React y `/api/` se reenvía al backend | Evita CORS, no obliga a recompilar la imagen del frontend según el entorno y es el mismo patrón que usaría un Ingress. La URL de la API en React pasó de `http://localhost:8000/api/` (que apuntaba a la PC del usuario) a la ruta relativa `/api/`. |
-| **La base y el backend no publican puertos**; solo el frontend (8080) | Reduce la superficie expuesta: PostgreSQL y Django solo son accesibles dentro de la red de Compose. |
-| **`healthcheck` en la base y `depends_on: service_healthy`** | El backend no arranca hasta que PostgreSQL responde. Reemplaza el bucle con `nc` del script original, que no tenía límite de tiempo. |
+| **La base y el backend no publican puertos**; solo el frontend (8080), y únicamente en `127.0.0.1` | Reduce la superficie expuesta: PostgreSQL y Django solo son accesibles dentro de la red de Compose, y la aplicación solo desde tu máquina, no desde la red local. |
+| **`healthcheck` en la base y `depends_on: service_healthy`** | El backend no arranca hasta que PostgreSQL responde (la prueba se hace por red, con `-h 127.0.0.1`). Reemplaza el bucle con `nc` del script original, que no tenía límite de tiempo. |
 | **gunicorn en lugar de `runserver`** | `runserver` es el servidor de desarrollo de Django y no está pensado para producción. |
 | **El contenedor del backend corre como usuario sin privilegios** | Buena práctica: un fallo en la aplicación no da acceso de root dentro del contenedor. |
 | **Frontend en dos etapas**: se construye con Node y se sirve con nginx | La imagen final no lleva Node ni `node_modules`: es más chica y expone menos. |
 | **Dependencias antes del código en cada Dockerfile** | Aprovecha la caché de capas: si solo cambia el código, no se reinstalan las dependencias. |
-| **Tags fijos** (`python:3.10-slim`, `node:22-alpine`, `nginx:1.28-alpine`, `postgres:16-alpine`) | Builds repetibles; `latest` podría cambiar de versión mayor sin aviso. PostgreSQL 12 (el del compose original) ya no tiene soporte. |
+| **Tags fijos** (`python:3.10-slim`, `node:22-alpine`, `nginx:1.28-alpine`, `postgres:16-alpine`) | Versiones acotadas: `latest` podría cambiar de versión mayor sin aviso. Un tag fijo sigue recibiendo actualizaciones menores de su rama; la repetibilidad exacta exigiría fijar el digest de la imagen. PostgreSQL 12 (el del compose original) ya no tiene soporte. |
 | **Configuración por variables de entorno desde `.env`**; el real no se sube (`.gitignore`) y se entrega `.env.example` | Los secretos no viven en la imagen ni en el repositorio. Las credenciales de la base se definen una sola vez y las comparten la base y el backend. |
 | **Usuario de demostración opcional** (`LOAD_DEMO_DATA=1`): se carga solo si todavía no hay usuarios | Permite probar la aplicación al evaluarla. En un entorno real se pone en `0`. |
 
@@ -124,9 +126,9 @@ Se mantuvieron al mínimo y se hicieron en un commit aparte. Ningún cambio toca
 
 ### Cómo se conectan las piezas
 
-El ALB envía todo el tráfico al servicio **frontend** (nginx), igual que en Compose. nginx reenvía `/api/` al servicio **backend**, que se publica internamente con el nombre `backend` mediante **ECS Service Connect**; así no hay que cambiar `nginx.conf`. El backend se conecta a RDS por un endpoint privado.
+El ALB envía todo el tráfico al servicio **frontend** (nginx), igual que en Compose. nginx reenvía `/api/` al servicio **backend**, que se publica dentro del clúster con el nombre `backend` mediante **ECS Service Connect**: el backend se declara como *servidor* (puerto nombrado `http`, alias `backend` en el puerto 8000) y el frontend se une al mismo espacio de nombres como *cliente*. Así `nginx.conf` no cambia. El backend se conecta a RDS por un endpoint privado. `nginx.conf` no redefine `X-Forwarded-Proto`, de modo que el valor que pone el ALB llega intacto.
 
-Grupos de seguridad (cada uno acepta solo lo imprescindible): ALB ← internet (443); frontend ← ALB (80); backend ← frontend (8000); RDS ← backend (5432). Los servicios y la base viven en subredes privadas.
+Grupos de seguridad (cada uno acepta solo lo imprescindible): ALB ← internet (443, y 80 solo para redirigir a 443); frontend ← ALB (80); backend ← frontend (8000); RDS ← backend (5432). Los servicios y la base viven en subredes privadas.
 
 ### Pasos
 
@@ -140,26 +142,38 @@ Grupos de seguridad (cada uno acepta solo lo imprescindible): ALB ← internet (
    docker push <cuenta>.dkr.ecr.sa-east-1.amazonaws.com/craftech/backend:1.0
    docker push <cuenta>.dkr.ecr.sa-east-1.amazonaws.com/craftech/frontend:1.0
    ```
-2. **Red:** VPC con dos zonas, subredes públicas (ALB) y privadas (servicios y base), y los grupos de seguridad descritos arriba.
-3. **Base de datos:** crear una instancia RDS PostgreSQL 16 Multi-AZ en las subredes privadas, con la base `core` y un usuario propio de la aplicación.
-4. **Secretos:** crear en Secrets Manager `SECRET_KEY` (valor largo y aleatorio) y la clave de la base.
-5. **ECS:** crear el clúster y un espacio de nombres de Service Connect. Definir dos tareas Fargate:
-   - **backend** (por ejemplo 0,5 vCPU y 1 GB), puerto 8000, con estas variables: `SQL_ENGINE=django.db.backends.postgresql`, `SQL_DATABASE`, `SQL_USER`, `SQL_HOST` (endpoint de RDS), `SQL_PORT=5432`, `DEBUG=0`, `LOAD_DEMO_DATA=0`, `DJANGO_ALLOWED_HOSTS` (el dominio del ALB), y `SECRET_KEY` y `SQL_PASSWORD` tomadas de Secrets Manager.
-   - **frontend** (por ejemplo 0,25 vCPU y 0,5 GB), puerto 80, sin variables.
-6. **Servicios:** crear el servicio `backend` (Service Connect con el alias `backend`, sin balanceador) y el servicio `frontend` (asociado al target group del ALB, con al menos dos tareas repartidas en las dos zonas).
-7. **ALB:** listener HTTPS 443 con el certificado de ACM hacia el target group del frontend, y listener 80 que redirige a 443. Apuntar el dominio al ALB.
-8. **Verificar:** abrir el dominio, registrar un usuario e iniciar sesión; revisar los logs en CloudWatch.
+2. **Red:** VPC con dos zonas, subredes públicas (ALB y NAT) y privadas (servicios y base), y los grupos de seguridad descritos arriba. Las tareas en subredes privadas necesitan llegar a ECR, Secrets Manager y CloudWatch Logs: con un **NAT Gateway por zona** (como en la Prueba 1) o con **VPC endpoints** (ECR `api` y `dkr`, S3 de tipo gateway, Secrets Manager y CloudWatch Logs).
+3. **Base de datos:** instancia RDS PostgreSQL 16 Multi-AZ en las subredes privadas, con la base `core` y su usuario maestro. Desde un punto dentro de la VPC (un bastión, un CloudShell asociado a la VPC o una tarea temporal con `psql`, porque RDS no es público), creá un rol propio de la aplicación en lugar de usar el maestro:
+   ```
+   CREATE ROLE app LOGIN PASSWORD '<clave>';
+   GRANT CONNECT ON DATABASE core TO app;
+   GRANT USAGE, CREATE ON SCHEMA public TO app;   -- conectado a la base core
+   ```
+   En PostgreSQL 15 o superior un rol común ya no puede crear tablas en el esquema `public` sin ese permiso explícito. Este paso no lo validé contra una instancia real de RDS.
+4. **Secretos, logs y permisos:** en Secrets Manager, `SECRET_KEY` (valor largo y aleatorio) y la clave del rol `app`. Dos grupos de logs de CloudWatch (por ejemplo `/ecs/craftech-backend` y `/ecs/craftech-frontend`). El **rol de ejecución de las tareas** debe poder descargar de ECR, escribir en esos grupos y leer solo esos dos secretos (`secretsmanager:GetSecretValue`).
+5. **ECS:** crear el clúster con un espacio de nombres de Service Connect (por ejemplo `craftech.local`). Definir dos tareas Fargate, ambas con el driver de logs `awslogs`:
+   - **backend** (por ejemplo 0,5 vCPU y 1 GB): puerto 8000 con nombre `http`. Variables: `SQL_ENGINE=django.db.backends.postgresql`, `SQL_DATABASE=core`, `SQL_USER=app`, `SQL_HOST` (endpoint de RDS), `SQL_PORT=5432`, `DEBUG=0`, `LOAD_DEMO_DATA=0` y `DJANGO_ALLOWED_HOSTS` con el dominio público. `SECRET_KEY` y `SQL_PASSWORD` se toman de Secrets Manager.
+   - **frontend** (por ejemplo 0,25 vCPU y 0,5 GB): puerto 80, sin variables.
+6. **Servicios:**
+   - **backend:** Service Connect como servidor (puerto `http`, alias `backend`, puerto 8000), sin balanceador, en subredes privadas. **La primera vez, con una sola tarea**: el `entrypoint.sh` ejecuta `migrate` al arrancar y, con una sola tarea, no hay migraciones simultáneas. Cuando esté sano, se escala.
+   - **frontend:** Service Connect como cliente del mismo espacio de nombres, asociado al target group del ALB, con al menos dos tareas repartidas en las dos zonas.
+7. **ALB:** público, en las subredes públicas, con un target group de tipo **`ip`** (necesario en Fargate), protocolo HTTP, puerto 80, y health check en `/` (nginx devuelve `index.html`). Listener 443 con un certificado de ACM emitido para el dominio público, que reenvía a ese target group, y listener 80 que redirige a 443. El dominio (Route 53 u otro DNS) apunta al ALB.
+8. **`DJANGO_ALLOWED_HOSTS`:** debe ser el dominio público con el que entra el usuario (el mismo del certificado, por ejemplo `app.ejemplo.com`). El ALB conserva el encabezado `Host` y nginx lo reenvía a Django tal cual.
+9. **Verificar:** abrir el dominio, registrar un usuario e iniciar sesión; revisar los logs en CloudWatch.
 
 ### Limitaciones conocidas del despliegue
 
-- **Migraciones:** hoy `entrypoint.sh` migra al arrancar. Con varias réplicas del backend, dos tareas podrían migrar a la vez. En un entorno real conviene correr las migraciones como una tarea única (`aws ecs run-task` con el comando `python manage.py migrate`) antes de desplegar, y quitar `migrate` del arranque.
-- **Usuario de demostración:** debe quedar desactivado (`LOAD_DEMO_DATA=0`).
+- **Migraciones y réplicas:** `entrypoint.sh` migra al arrancar, y un override de comando de ECS no lo evita (el entrypoint corre igual). Con varias réplicas desde el inicio, dos tareas podrían migrar a la vez. La evolución natural es agregar una variable (por ejemplo `RUN_MIGRATIONS`) al entrypoint para desactivar la migración, y correr `python manage.py migrate` como una tarea única (`aws ecs run-task`) antes de cada despliegue. No se implementó.
+- **Usuario de demostración:** debe quedar desactivado (`LOAD_DEMO_DATA=0`). La comprobación de "ya hay usuarios" y la carga del fixture son pasos separados, así que tampoco son seguras con varias réplicas simultáneas.
+- **No se validó en una cuenta real:** el arranque conjunto de las tareas, Service Connect, la conexión a RDS y el flujo HTTPS en `sa-east-1` están diseñados contra la documentación oficial, pero no ejecutados.
 - **Variante con S3 y CloudFront:** el frontend es estático, así que podría servirse desde S3 con CloudFront, con `/api/*` hacia el ALB del backend. Es la arquitectura de la Prueba 1 y sería la evolución natural; se mantuvo el contenedor de nginx porque es lo que pide la consigna de esta prueba.
 
 ## Riesgos y límites de esta entrega
 
 - **Versiones sin soporte:** la aplicación original usa Django 4.0.1, que solo admite hasta Python 3.10, y ambos están fuera de soporte. Actualizarlos excede esta prueba, pero es el primer riesgo de seguridad a atender.
 - **Imagen del backend:** conserva el compilador (`gcc`) que se usa para compilar `psycopg2`. Una construcción en dos etapas, o usar `psycopg2-binary`, la haría más chica.
+- **Privilegios de la base:** en Compose, Django usa el mismo rol con el que la imagen de PostgreSQL crea la base (`POSTGRES_USER`, que es superusuario). Que la base no publique puertos reduce la exposición, pero ese rol tiene todos los privilegios. En AWS se usaría un rol de aplicación aparte, como se describe arriba.
+- **Valores de ejemplo:** `.env.example` tiene valores de ejemplo que Compose acepta (solo exige que no estén vacíos). La guía indica cambiarlos, pero nada los impide.
 - **Secretos:** en local viven en el `.env`, que es un archivo en la máquina de quien lo usa; en la nube deben estar en un gestor de secretos (Secrets Manager), no en archivos.
 
 ## Uso de IA en la Prueba 2
