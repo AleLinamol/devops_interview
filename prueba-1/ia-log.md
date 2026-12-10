@@ -68,3 +68,7 @@ El texto de la descripción es mío. Codex solo lo guardó en Markdown. Antes de
 ## Retoques de la revisión de la Etapa 6
 
 Apliqué al texto de la descripción cuatro retoques surgidos de la revisión de Codex: (a) precisé que las subredes privadas alojan las tareas y las instancias de RDS, (b) aclaré que solo el ALB recibe tráfico entrante desde internet hacia la VPC y que los NAT solo permiten la salida hacia los proveedores y los servicios regionales, (c) indiqué en la fila de alta disponibilidad la pausa de RDS durante la conmutación y (d) indiqué las señales de escalado de la API y del envío. También pedí a Claude que editara el archivo del diagrama para eliminar la flecha de la tarea de envío de la zona B hacia RDS en espera, que contradecía «solo conmutación». El texto de la descripción es mío y Codex solo lo guardó en Markdown.
+
+## Supuestos de volumen mensual · Etapa 7
+
+Adopté 1.000 psicólogos activos en un día típico, entre 4 y 8 turnos cargados por psicólogo activo y un pico de agenda de entre 1 y 2 horas al final de la jornada. Claude propuso los rangos de turnos y duración del pico, y yo los adopté como supuestos sin datos reales. Sugerí la aritmética para pasar a volúmenes mensuales: multiplicar los psicólogos activos por día por los turnos por psicólogo y por los días de actividad del mes. Para los avisos, partir del volumen de turnos y multiplicarlo por los canales cargados por paciente. Quedan por definir los días de actividad, la proporción de pacientes con uno o dos canales y los reintentos.
