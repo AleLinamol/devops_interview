@@ -12,7 +12,9 @@ services:
       - postgres_data:/var/lib/postgresql/data
     # Sin "ports": la base solo es accesible dentro de la red de Compose.
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      # -h 127.0.0.1: prueba por red (TCP). Sin host, durante la primera inicialización
+      # respondería el servidor temporal que solo escucha por socket local.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -40,7 +42,8 @@ services:
   frontend:
     build: ./frontend
     ports:
-      - "8080:80"
+      # Solo accesible desde esta máquina (no en todas las interfaces de red).
+      - "127.0.0.1:8080:80"
     depends_on:
       - backend
     restart: unless-stopped
