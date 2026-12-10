@@ -64,3 +64,7 @@
 ## Guardado de la descripción
 
 El texto de la descripción es mío. Codex solo lo guardó en Markdown. Antes de guardarlo apliqué cuatro correcciones que me sugirió Claude tras revisar mi borrador: (a) aclarar que solo el ALB recibe tráfico desde internet y que los NAT solo permiten salida, (b) precisar que la restricción de unicidad funciona sobre franjas fijas, (c) agregar una frase sobre el rol del ALB y (d) enlazar costos.md desde «Límites». Las decidí y las aprobé yo.
+
+## Retoques de la revisión de la Etapa 6
+
+Apliqué al texto de la descripción cuatro retoques surgidos de la revisión de Codex: (a) precisé que las subredes privadas alojan las tareas y las instancias de RDS, (b) aclaré que solo el ALB recibe tráfico entrante desde internet hacia la VPC y que los NAT solo permiten la salida hacia los proveedores y los servicios regionales, (c) indiqué en la fila de alta disponibilidad la pausa de RDS durante la conmutación y (d) indiqué las señales de escalado de la API y del envío. También pedí a Claude que editara el archivo del diagrama para eliminar la flecha de la tarea de envío de la zona B hacia RDS en espera, que contradecía «solo conmutación». El texto de la descripción es mío y Codex solo lo guardó en Markdown.
