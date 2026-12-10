@@ -1,0 +1,6 @@
+# Los scripts y archivos de configuración de contenedores deben ir siempre con LF:
+# con CRLF fallan dentro de Linux ("bad interpreter" / "no such file").
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.conf text eol=lf
+*.yml text eol=lf

@@ -1,0 +1,52 @@
+# Uso: cp .env.example .env  &&  docker compose up --build
+# La aplicación queda en http://localhost:8080
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Copiá .env.example como .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Copiá .env.example como .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copiá .env.example como .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # Sin "ports": la base solo es accesible dentro de la red de Compose.
+    healthcheck:
+      # -h 127.0.0.1: prueba por red (TCP). Sin host, durante la primera inicialización
+      # respondería el servidor temporal que solo escucha por socket local.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    environment:
+      SQL_ENGINE: django.db.backends.postgresql
+      SQL_DATABASE: ${POSTGRES_DB}
+      SQL_USER: ${POSTGRES_USER}
+      SQL_PASSWORD: ${POSTGRES_PASSWORD}
+      SQL_HOST: db
+      SQL_PORT: "5432"
+      SECRET_KEY: ${SECRET_KEY:?Copiá .env.example como .env}
+      DEBUG: ${DEBUG:-0}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost 127.0.0.1}
+      LOAD_DEMO_DATA: ${LOAD_DEMO_DATA:-0}
+    depends_on:
+      db:
+        condition: service_healthy
+    # Sin "ports": solo el frontend (nginx) llega al backend.
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      # Solo accesible desde esta máquina (no en todas las interfaces de red).
+      - "127.0.0.1:8080:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

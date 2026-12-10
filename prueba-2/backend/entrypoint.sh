@@ -1,29 +1,19 @@
 #!/bin/sh
+set -e
 
-if [ "$DATABASE" = "postgres" ]
-then
-    echo "Waiting for postgres..."
+# La espera a la base la resuelve docker compose (healthcheck + depends_on).
+echo "Aplicando migraciones..."
+python manage.py migrate --noinput
 
-    while ! nc -z $SQL_HOST $SQL_PORT; do
-      sleep 0.1
-    done
-
-    echo "PostgreSQL started"
+# Usuario de demostración: solo si se pide y solo si todavía no hay usuarios.
+if [ "${LOAD_DEMO_DATA:-0}" = "1" ]; then
+    if python manage.py shell -c "import sys; from django.contrib.auth import get_user_model; sys.exit(0 if get_user_model().objects.exists() else 1)"; then
+        echo "Ya hay usuarios: no se carga el usuario de demostración."
+    else
+        echo "Cargando usuario de demostración..."
+        python manage.py loaddata initial_data.json
+    fi
 fi
 
-# Uncomment below to flush db e.g. after running tests
-# Just make sure you really mean it 
-# python manage.py flush --no-input
-
-# We have base custom user model so need to makemigrations out of box
-
-python manage.py makemigrations core
-python manage.py flush --no-input
-python manage.py migrate
-python manage.py loaddata initial_data.json
-# python manage.py collectstatic --noinput
-python manage.py runserver 0.0.0.0:8000
-
-
-
+# Lo que defina el CMD del Dockerfile (gunicorn).
 exec "$@"
