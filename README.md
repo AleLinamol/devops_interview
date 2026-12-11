@@ -249,14 +249,14 @@ Las dos formas de ejecución usan el puerto 8080, así que no pueden estar activ
 | **Services `db-headless` y `db`** | El headless gobierna la identidad del StatefulSet; `db` (ClusterIP) es el nombre que usa Django. |
 | **Deployment + Service `backend`** | Una réplica con estrategia `Recreate`, porque el entrypoint migra al arrancar y no deben solaparse dos Pods. Puerto 8000, el que usa nginx. |
 | **Deployment + Service `frontend`** | Sin estado: dos réplicas con `RollingUpdate`. nginx sirve React y reenvía `/api/` a `http://backend:8000`, así que el navegador usa un solo origen. |
-| **Traefik** (Namespace, ServiceAccount, ClusterRole y binding, IngressClass, Deployment, Service NodePort) | Controlador que aplica las reglas de Ingress. Se escribió con manifiestos propios porque la consigna no pide Helm. Sus permisos son de lectura sobre Ingress, Services, endpoints, Secrets, ConfigMaps y Nodes (más amplios de lo que necesita esta aplicación; en un ambiente real se recortarían), con un permiso acotado para actualizar el estado del Ingress. |
+| **Traefik** (Namespace, ServiceAccount, ClusterRole y binding, IngressClass, Deployment, Service NodePort) | Controlador que aplica las reglas de Ingress. Se escribió con manifiestos propios porque la consigna no pide Helm. Sus permisos son de lectura sobre Ingress, IngressClasses, Services, EndpointSlices, Secrets, ConfigMaps y Nodes (más amplios de lo que necesita esta aplicación; en un ambiente real se recortarían), con un permiso acotado para actualizar el estado del Ingress. |
 | **Ingress** `app` | Envía `/` al Service `frontend`. No define `host`: alcanza con `localhost` y evita tocar el archivo `hosts` y la configuración de Django. |
 
 ### Variables de entorno y secretos en un ambiente real
 
 - **ConfigMap:** solo valores no sensibles, versionados con el código y distintos por ambiente.
 - **Secrets:** un gestor externo (AWS Secrets Manager, por ejemplo) sincronizado al clúster con un operador o con un driver CSI configurado para crear el objeto `Secret` (si solo se montara como archivo, la aplicación tendría que leerlo de ahí), en lugar de crearlos a mano. Los Secrets de Kubernetes están codificados en base64, no cifrados: por defecto se guardan sin cifrar en etcd, así que en un clúster real se activa el **cifrado en reposo** y se limita con **RBAC** quién puede leerlos.
-- **Rotación:** Django recibe la clave como variable de entorno, que no se actualiza en un Pod que ya corre. Se rota la credencial en el gestor y en el rol de PostgreSQL, se actualiza el Secret y se reinicia el Deployment (`kubectl rollout restart`).
+- **Rotación:** Django recibe la clave como variable de entorno, que no se actualiza en un Pod que ya corre. Se rota la credencial en el gestor y en el rol de PostgreSQL, se actualiza el Secret y se reinicia el Deployment (`kubectl rollout restart`). Con un solo rol en la base, cambiar su contraseña antes de reiniciar Django puede causar una interrupción breve; un esquema con dos credenciales válidas a la vez la evitaría.
 
 ### Comportamiento y límites
 
