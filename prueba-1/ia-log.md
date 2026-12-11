@@ -87,3 +87,58 @@ Apliqué al texto de la descripción cuatro retoques surgidos de la revisión de
 **Herramientas.** Usé Claude y Codex (Codex Desktop, con sus herramientas integradas). No configuré servidores MCP propios.
 
 **Superada por este cambio.** La aplicación para psicólogos, sus datos y reglas de dominio, la autenticación con Cognito, los avisos asíncronos, SQS, los workers y las referencias a SNS o a proveedores de correo y WhatsApp corresponden a la versión anterior. También quedan superados como supuestos vigentes São Paulo como región fija, las señales y recortes de escalado exclusivos del servicio de envío. Las entradas previas quedan como historial.
+
+## Desafío de costos · Etapa 1 · Región de cotización
+
+**Qué me pediste.** Releer la consigna del desafío y guiarte para elegir y justificar una región para cotizar la arquitectura web genérica actual.
+
+**Qué conceptos expliqué.** CloudFront distribuye el frontend desde el borde, mientras que el navegador llama directamente a la API regional. La ubicación de los usuarios orienta la latencia esperada de la API. Para comparar costos entre regiones, se mantienen la configuración y los volúmenes.
+
+**Qué alternativas presenté.** São Paulo por cercanía a usuarios en Argentina y Virginia del Norte como referencia para comparar el costo de desplegar más lejos.
+
+**Qué decidiste vos.** Supusiste que la mayoría de los usuarios se conecta desde Argentina y elegiste São Paulo (sa-east-1) para el caso base, por la latencia esperada de la API. Dejaste Virginia del Norte (us-east-1) como comparación con la misma configuración y los mismos volúmenes, y como posible trade-off.
+
+## Desafío de costos · Etapa 2 · Supuestos de uso mensual
+
+**Qué me pediste.** Derivar, para la aplicación web genérica del diagrama, los volúmenes mensuales, la capacidad de Fargate, el almacenamiento y el tráfico de bases de datos, red y frontend.
+
+**Qué conceptos expliqué.** El volumen mensual orienta el consumo y el ritmo de pico orienta la capacidad. Distinguimos horas-tarea, operaciones y unidades de DynamoDB, GB procesados por ALB y NAT, GB de salida a internet, tráfico entre zonas y solicitudes que llegan al origen de CloudFront.
+
+**Qué alternativas presenté.** Usar actividad uniforme o separar días hábiles y fines de semana. Evaluar db.t4g.medium y db.t4g.small para RDS. Propuse tamaños iniciales de tareas, solicitudes y respuestas, y proporciones de llamadas externas y descargas del frontend como hipótesis para revisar.
+
+**Qué decidiste vos.**
+
+- **Demanda y Fargate.** Usar 1.000 usuarios activos durante 30 días, dos visitas y 50 peticiones a la API por usuario activo al día: 60.000 visitas y 1.500.000 peticiones al mes. El pico dura 30 minutos al día, con una petición cada 10 segundos por usuario concurrente y 15 peticiones/s como referencia. Adopté dos tareas permanentes de 1 vCPU y 2 GB y una tercera del mismo tamaño durante una hora diaria: 1.440 horas-tarea permanentes y 30 adicionales, a validar con carga.
+- **Datos.** Elegí RDS PostgreSQL Multi-AZ con db.t4g.medium, una primaria y una instancia en espera, 20 GB de almacenamiento y siete días de retención de backups. Reservé db.t4g.small como alternativa de ahorro sujeta a la prueba de carga. Elegí DynamoDB bajo demanda con 2 GB conservados, ítems de hasta 2 KB y lecturas eventuales de un ítem: 600.000 lecturas y 150.000 escrituras mensuales, estimadas en 300.000 unidades de lectura y 300.000 unidades de escritura con el tamaño adoptado.
+- **Red.** Adopté 30 GB procesados por el ALB y 27 GB de salida de la API a usuarios. Estimé 450.000 llamadas a los microservicios externos y 4,8 GB procesados entre los dos NAT: 3 GB de DynamoDB y 1,8 GB de llamadas externas, de los cuales 0,45 GB salen hacia los proveedores. Conté el acceso a DynamoDB como procesamiento de NAT, con el tratamiento de transferencia a confirmar en la calculadora. Estimé 4,5 GB de SQL entre zonas y dejé la replicación Multi-AZ fuera del cálculo separado de transferencia.
+- **Frontend.** Adopté que la mitad de las visitas descarga archivos, con 12 solicitudes HTTPS y 1,5 MB por carga: 360.000 solicitudes y 45 GB entregados por CloudFront. Supuse que el 5 % de esas solicitudes llega a S3: 18.000 solicitudes al origen.
+
+## Desafío de costos · Documentación de la estimación
+
+**Qué me pediste.** Definir cómo presentar y respaldar la estimación mensual de la arquitectura genérica.
+
+**Qué conceptos expliqué.** El archivo documenta la región, el período y el criterio de franquicias, vincula los parámetros con los importes por servicio y deja identificados los ajustes que queden fuera de la exportación. El enlace, el PDF y el CSV respaldan el caso base sin NAT. Las capturas respaldan el NAT y las variantes.
+
+**Qué alternativas presenté.** Guardar el enlace compartido de la calculadora o una exportación en PDF. Para el análisis de ahorro, quedaron como opciones comparar regiones o evaluar una clase menor de RDS, sujeta a prueba de carga.
+
+**Qué decidiste vos.** Adoptaste prueba-1/costos.md con cuatro secciones: caso base, desglose mensual, trade-off y respaldo. Para S3 estimaste 20 versiones de unos 10 MB y elegiste cotizar 1 GB como cota conservadora. Para el ALB elegiste una conexión nueva por petición, unas 0,58 conexiones nuevas por segundo en promedio mensual, y cinco segundos de duración media. Dejaste las demás dimensiones del ALB con los valores sugeridos.
+
+## Desafío de costos · Etapa 3 · Estimación mensual
+
+**Qué me pediste.** Un agente de ChatGPT cargó los datos del caso base en la calculadora oficial de AWS. Me pediste revisar la estimación y sus respaldos.
+
+**Qué conceptos expliqué.** La calculadora mostró el costo del NAT zonal, pero exigió datos de un NAT regional para guardarlo.
+
+**Qué alternativas presenté.** Distinguir el subtotal exportado del total con el NAT calculado por separado.
+
+**Qué decidiste vos.** Revisaste los importes contra el PDF y el CSV exportados. A los 385,08 USD mensuales sumaste los 136,22 USD del NAT y documentaste un total de 521,30 USD.
+
+## Desafío de costos · Etapa 4 · Reducción del presupuesto
+
+**Qué me pediste.** Comparar cuatro variantes independientes para reducir el costo mensual un 30 %.
+
+**Qué conceptos expliqué.** Reducir capacidad conserva la topología, pero exige validar el rendimiento y la disponibilidad bajo carga.
+
+**Qué alternativas presenté.** Reducir RDS, usar un solo NAT, reducir Fargate o cambiar de región.
+
+**Qué decidiste vos.** Combinaste los ahorros de RDS y Fargate (A + C) y mantuviste las dos zonas. El total calculado fue de 358,22 USD por mes, un 31,3 % menos.

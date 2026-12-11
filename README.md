@@ -4,7 +4,7 @@ Entrega de la prueba técnica de DevOps (nivel **Semi Senior**). Todo vive en es
 
 | Prueba | Contenido | Dónde |
 |---|---|---|
-| 1 | Diagrama de red en AWS y descripción | [`prueba-1/`](prueba-1/descripcion.md) |
+| 1 | Diagrama de red en AWS, descripción y estimación de costos mensuales | [`prueba-1/`](prueba-1/descripcion.md) · [costos](prueba-1/costos.md) |
 | 2 | Dockerización de Django + React con Docker Compose, despliegue en AWS y Kubernetes local con kind | [`prueba-2/`](#prueba-2--dockerización-de-django--react) |
 | 3 | Dockerfile de nginx y pipeline de CI/CD (staging, production y rollback) | [`prueba-3/`](#prueba-3--cicd-con-nginx) |
 
@@ -13,6 +13,7 @@ Entrega de la prueba técnica de DevOps (nivel **Semi Senior**). Todo vive en es
 Trabajé con agentes de IA como **guía**, no como reemplazo: me explican conceptos, me hacen preguntas, revisan mi trabajo y, cuando se lo pido de forma explícita, implementan. Cada prueba tiene su registro de decisiones y de quién propuso, revisó o decidió cada cosa:
 
 - Prueba 1: [`prueba-1/ia-log.md`](prueba-1/ia-log.md)
+  - En la estimación de costos, un agente de ChatGPT cargó los datos en la calculadora oficial de AWS; yo revisé los importes contra el PDF y el CSV exportados.
 - Prueba 2: [`prueba-2/ia-log.md`](prueba-2/ia-log.md) y la sección [Uso de IA en la Prueba 2](#uso-de-ia-en-la-prueba-2)
 - Prueba 3: [`prueba-3/ia-log.md`](prueba-3/ia-log.md) y la sección [Uso de IA en la Prueba 3](#uso-de-ia-en-la-prueba-3)
 
