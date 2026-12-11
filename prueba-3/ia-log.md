@@ -16,3 +16,9 @@
 
 - La autora pidió a Claude aplicar la revisión del bloque 1 y redactar el bloque 2. Claude fijó las acciones por SHA, ajustó los comentarios y escribió Compose, los archivos de variables, el script de deploy y la actualización simulada de staging.
 - Codex revisó el renderizado de Compose, la espera de salud, el paso de variables, la comprobación de recreación y la reutilización del deploy para production y rollback.
+
+## Hito 3 — Release, aprobación y rollback
+
+- La autora pidió a Claude actualizar deploy.sh y la verificación de staging, y escribir los workflows de release y rollback. Claude implementó la promoción sin rebuild, el control de ancestría y la validación de los inputs del rollback. La autora configuró el Environment production con su usuario como revisor y sin bloquear la autoaprobación.
+- La autora informó que verificó en Docker Desktop y Git Bash el build local, el arranque y la limpieza de Compose, el healthcheck con wget, docker cp y las verificaciones del script. También informó que bash -n y el parseo YAML pasaron y que los archivos usan LF.
+- Quedaron pendientes las pruebas en GitHub: filtros, credenciales y publicación en GHCR, promoción, aprobación y rollback. Codex revisó los archivos y guió la preparación del primer run remoto y del README.
