@@ -1,20 +1,23 @@
 name: Prueba 3 - release a production
 
 # Se dispara al crear un tag de release (por ejemplo, prueba3-v1.0.0).
-# Para tags GitHub ignora el filtro de rutas, por eso se valida abajo.
+# Para tags GitHub ignora el filtro de rutas, por eso se valida en el job "validar".
 on:
   push:
     tags: ["prueba3-v*"]
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
-  production:
+  # Validaciones de solo lectura, ANTES de pedir la aprobacion de production:
+  # un tag invalido falla aca sin molestar a quien aprueba.
+  validar:
     runs-on: ubuntu-latest
-    # Ambiente "production" de GitHub: ahi se configura la aprobacion manual.
-    environment: production
+    permissions:
+      contents: read
+      packages: read
+      actions: read   # consultar las ejecuciones del workflow de staging
     steps:
       - name: Checkout (historial completo para validar el tag)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,6 +32,43 @@ jobs:
             exit 1
           }
 
+      - name: Verificar que staging termino bien para ese commit
+        # Que la imagen exista en GHCR no prueba que staging haya pasado: se exige
+        # una ejecucion exitosa del workflow de staging para este mismo SHA.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/prueba-3-build.yml/runs?head_sha=${GITHUB_SHA}&status=success&event=push" --jq '.total_count')"
+          [ "${count:-0}" -ge 1 ] || {
+            echo "::error::No hay una ejecucion exitosa de staging para ${GITHUB_SHA}. Crea el tag sobre un commit que haya pasado por staging."
+            exit 1
+          }
+
+      - name: Login en GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verificar que la imagen de ese commit existe en GHCR
+        run: |
+          SRC_REF="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nginx-prueba3:sha-${GITHUB_SHA::7}"
+          docker buildx imagetools inspect "$SRC_REF"   # si falla, se ve el error original
+
+  production:
+    needs: validar
+    runs-on: ubuntu-latest
+    # Ambiente "production" de GitHub: ahi se configura la aprobacion manual
+    # (aprobacion manual de la autora, no una revision independiente).
+    environment: production
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Login en GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -38,16 +78,14 @@ jobs:
 
       - name: Promover la imagen de staging (sin reconstruir)
         # Se reutiliza la imagen que ya paso por staging para ese commit y se le
-        # agrega el tag de la version. Si no existe, el release se rechaza.
+        # agrega el tag de la version.
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nginx-prueba3"
           SRC_REF="${IMAGE}:sha-${GITHUB_SHA::7}"
           REL_REF="${IMAGE}:${GITHUB_REF_NAME}"
-          docker buildx imagetools inspect "$SRC_REF" >/dev/null 2>&1 || {
-            echo "::error::No existe ${SRC_REF}. Ese commit no paso por staging (no cambio prueba-3/index.html). Crea el tag sobre un commit que si haya generado imagen."
-            exit 1
-          }
           docker buildx imagetools create --tag "$REL_REF" "$SRC_REF"
+          echo "--- origen ---";  docker buildx imagetools inspect "$SRC_REF" | grep -E '^(Name|Digest):'
+          echo "--- release ---"; docker buildx imagetools inspect "$REL_REF" | grep -E '^(Name|Digest):'
           echo "REL_REF=${REL_REF}" >> "$GITHUB_ENV"
 
       - name: Deploy a production y verificacion
