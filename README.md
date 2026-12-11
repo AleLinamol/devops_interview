@@ -6,7 +6,7 @@ Entrega de la prueba técnica de DevOps (nivel **Semi Senior**: incluye los desa
 |---|---|---|
 | 1 | Diagrama de red en AWS, descripción y costos | [`prueba-1/`](prueba-1/descripcion.md) |
 | 2 | Dockerización de Django + React con Docker Compose, y despliegue en AWS | [`prueba-2/`](#prueba-2--dockerización-de-django--react) |
-| 3 | Dockerfile de nginx y pipeline de CI/CD | `prueba-3/` |
+| 3 | Dockerfile de nginx y pipeline de CI/CD (staging, production y rollback) | [`prueba-3/`](#prueba-3--cicd-con-nginx) |
 
 ## Uso de IA
 
@@ -14,6 +14,7 @@ Trabajé con agentes de IA como **guía**, no como reemplazo: me explican concep
 
 - Prueba 1: [`prueba-1/ia-log.md`](prueba-1/ia-log.md)
 - Prueba 2: [`prueba-2/ia-log.md`](prueba-2/ia-log.md) y la sección [Uso de IA en la Prueba 2](#uso-de-ia-en-la-prueba-2)
+- Prueba 3: [`prueba-3/ia-log.md`](prueba-3/ia-log.md) y la sección [Uso de IA en la Prueba 3](#uso-de-ia-en-la-prueba-3)
 
 ---
 
@@ -191,3 +192,130 @@ Grupos de seguridad (cada uno acepta solo lo imprescindible): ALB ← internet (
 | Guía de despliegue en AWS | Claude redactó; yo definí que debía ser coherente con la Prueba 1 | Es un procedimiento diseñado, **no ejecutado** en una cuenta real. |
 
 El detalle completo, con las alternativas descartadas y las correcciones, está en [`prueba-2/ia-log.md`](prueba-2/ia-log.md).
+
+---
+
+# Prueba 3 · CI/CD con nginx
+
+Una imagen de nginx con su `index.html` por defecto, construida y desplegada por **GitHub Actions**, publicada en **GitHub Container Registry (GHCR)** y desplegada con **Docker Compose** dentro del runner de GitHub. Incluye el desafío adicional: staging y production independientes, tags por commit y por versión (nunca solo `latest`) y rollback.
+
+```
+prueba-3/
+├── index.html             # la página por defecto de nginx; un cambio acá dispara el pipeline
+├── Dockerfile             # nginx 1.28-alpine + el index.html
+├── docker-compose.yml     # un servicio; sirve para los dos ambientes
+├── env/
+│   ├── staging.env        # HOST_PORT=8081
+│   └── production.env     # HOST_PORT=8082
+├── scripts/deploy.sh      # despliega una imagen y la verifica (lo usan los tres workflows)
+├── evidencia/             # capturas de las ejecuciones reales
+└── ia-log.md              # registro de decisiones y uso de IA
+.github/workflows/
+├── prueba-3-build.yml     # staging
+├── prueba-3-release.yml   # production
+└── prueba-3-rollback.yml  # rollback manual
+```
+
+## Cómo funciona el pipeline
+
+| Recorrido | Se dispara con | Qué hace |
+|---|---|---|
+| **Staging** (`prueba-3-build.yml`) | Push a `main` que cambia `prueba-3/index.html` (los demás cambios no lo disparan) | Construye la imagen, la publica en GHCR como `sha-<7 primeros caracteres del commit>` y la despliega en staging. Para demostrar una *actualización*, antes levanta una versión base (`nginx:1.28-alpine`) y comprueba que el contenedor se recrea. |
+| **Production** (`prueba-3-release.yml`) | Un tag `prueba3-v*` (por ejemplo, al crear un Release `prueba3-v1.0.0`) | `validar`: el commit del tag está en `main`, staging terminó bien para ese commit y la imagen existe. Después espera **mi aprobación** (Environment `production`), **promueve** la imagen de staging agregándole el tag de versión (sin reconstruirla) y la despliega en production. |
+| **Rollback** (`prueba-3-rollback.yml`) | Ejecución manual, con `tag` (versión a restaurar) y `current_tag` (opcional, la versión que se revierte) | Pide aprobación y redespliega una imagen **ya publicada**, sin construir nada. |
+
+**Cómo se verifica cada deploy** (`deploy.sh`): corre la imagen pedida (por referencia y por ID), el puerto responde `200` con tiempo máximo por intento y el cuerpo servido es exactamente el `index.html` **que trae esa imagen** (por eso sirve también para versiones anteriores).
+
+**Versionado:** cada build de staging se etiqueta con un identificador derivado del commit (`sha-cd58d4a`; un reintento del mismo commit reutiliza el tag) y cada release suma un tag de versión (`prueba3-v1.0.0`) **sobre la misma imagen** (mismo digest). Ningún ambiente usa `latest`, y el pipeline nunca publica ese tag.
+
+**Ambientes independientes:** staging y production son dos proyectos de Compose (`prueba3-staging` y `prueba3-production`), con contenedor, red y puerto propios (`8081` y `8082`, solo en `127.0.0.1`).
+
+## Replicar el entorno
+
+### Local, con las imágenes publicadas
+
+**Requisitos:** Docker con Compose v2. Las imágenes son públicas, no hace falta iniciar sesión. Desde la carpeta `prueba-3/`, con production en la versión 1.0.0 y staging en la 1.1.0:
+
+```bash
+# bash / Git Bash
+IMAGE_REF=ghcr.io/alelinamol/nginx-prueba3:prueba3-v1.0.0 docker compose -p prueba3-production --env-file env/production.env up -d --pull always
+IMAGE_REF=ghcr.io/alelinamol/nginx-prueba3:prueba3-v1.1.0 docker compose -p prueba3-staging --env-file env/staging.env up -d --pull always
+```
+
+```powershell
+# PowerShell
+$env:IMAGE_REF="ghcr.io/alelinamol/nginx-prueba3:prueba3-v1.0.0"
+docker compose -p prueba3-production --env-file env/production.env up -d --pull always
+$env:IMAGE_REF="ghcr.io/alelinamol/nginx-prueba3:prueba3-v1.1.0"
+docker compose -p prueba3-staging --env-file env/staging.env up -d --pull always
+```
+
+**Comprobar cuál versión sirve cada puerto:** `http://127.0.0.1:8081` (staging) muestra la línea «Versión 1.1.0» y `http://127.0.0.1:8082` (production) no.
+
+**Limpiar** (hay que definir `IMAGE_REF`, aunque sea con cualquier valor, porque Compose lo exige al leer el archivo):
+
+```bash
+IMAGE_REF=x docker compose -p prueba3-staging --env-file env/staging.env down
+IMAGE_REF=x docker compose -p prueba3-production --env-file env/production.env down
+```
+
+### En GitHub (un fork o este repositorio)
+
+1. **Environment `production`:** Settings → Environments → New environment → `production`, con *Required reviewers* (en mi caso, mi propio usuario; el bypass de administradores está desactivado).
+2. **Permisos:** no hay secretos que cargar; el pipeline usa el `GITHUB_TOKEN` de cada ejecución.
+3. **Paquete público:** después de la primera publicación, Packages → `nginx-prueba3` → Package settings → Change visibility → Public (para poder descargar sin credenciales).
+4. **Staging:** cambiar `prueba-3/index.html` y hacer push a `main`.
+5. **Release:** crear un Release con un tag `prueba3-vX.Y.Z` sobre un commit de `main` que ya haya pasado por staging, y aprobar el despliegue en Actions.
+6. **Rollback:** Actions → «Prueba 3 - rollback de production» → Run workflow en `main`, con `tag=prueba3-v1.0.0` y `current_tag=prueba3-v1.1.0`.
+
+## Decisiones
+
+| Decisión | Por qué | Alternativas descartadas |
+|---|---|---|
+| **GitHub Actions** | El código ya está en GitHub, no hay que integrar otro servicio y los runners son gratuitos en repositorios públicos. | GitLab CI, CircleCI: obligan a conectar otra plataforma. |
+| **GHCR** | Se publica con el `GITHUB_TOKEN` de la ejecución, sin credenciales aparte ni límites de descarga como los de Docker Hub. | Docker Hub. |
+| **Docker Compose en el runner** | No tengo infraestructura propia ni quiero pagar una VM. Compose es una de las plataformas sugeridas y alcanza para dos ambientes con puertos distintos. | VM remota con SSH (costo y mantenimiento); runner propio en mi PC (riesgoso en un repositorio público); kind/Kubernetes (excede el alcance; lo uso en la Prueba 2). |
+| **Promover la imagen de staging al release** | Se despliega en production exactamente lo que se probó en staging. | Reconstruir desde el tag (podría producir una imagen distinta). |
+| **Rollback como workflow manual con el tag como parámetro** | Vuelve a una versión ya publicada sin reconstruir; el input se valida y se pasa por variable de entorno. | Revertir el commit y esperar un build nuevo (más lento y cambia la imagen). |
+| **Acciones fijadas por SHA y permisos mínimos por job** | Referencias inmutables y menor superficie si una acción se compromete. | Etiquetas de versión mutables (`@v4`). |
+
+## Límites (qué demuestra y qué no)
+
+- **El servicio es efímero:** los contenedores existen mientras dura el job. Lo que persiste son las imágenes versionadas en GHCR. Para un servicio persistente habría que cambiar solo el paso de deploy para apuntar a un servidor propio.
+- **El rollback demuestra el cambio de versión dentro del mismo job:** `current_tag` levanta primero la versión que se revierte (solo para la demostración) y después la reemplaza por la elegida. No actúa sobre un servicio que haya quedado corriendo.
+- **La aprobación es manual y propia:** la hago yo, que también inicio el despliegue (*Prevent self-review* está desactivado porque soy la única persona del repositorio). No es una revisión independiente.
+- **El Environment no restringe ramas ni tags:** el pipeline sí valida que el tag apunte a un commit de `main` con staging verde, pero la restricción del Environment se podría agregar.
+- **Los tags son referencias, no digests:** Compose despliega por tag, así que depende de lo que GHCR resuelva en ese momento. Los digests iguales prueban que la promoción conservó la imagen en las ejecuciones demostradas, pero el pipeline no vincula el digest verificado por staging con el release: si se reintentara el build de un commit, el tag corto podría apuntar a una imagen nueva y el release promovería esa. Para garantizarlo habría que pasar el digest de staging al release.
+- **Tag de staging de 7 caracteres:** puede colisionar en teoría, y un reintento del mismo commit reutiliza el tag.
+- **El release exige una ejecución verde de staging para el mismo commit:** un commit de `main` que no cambió `index.html` no tiene imagen y no se puede promocionar (el release falla con un mensaje claro).
+- **Versiones del Dockerfile:** `nginx:1.28-alpine` fija la serie, no el contenido exacto de la imagen.
+
+## Evidencia
+
+Pruebas **locales** (Docker Desktop): build de la imagen, Compose en `127.0.0.1:8081` y `deploy.sh` en Git Bash. Pruebas **en GitHub** (todas con el resultado esperado):
+
+| Qué | Resultado |
+|---|---|
+| Staging `#1` (merge del PR #3, commit `cd58d4a`) | Verde en 37 s; imagen `sha-cd58d4a`; contenedor recreado (`b681663fc43d` → `f297c0d125ab`). |
+| Descarga sin credenciales | `docker pull ghcr.io/alelinamol/nginx-prueba3:sha-cd58d4a` → digest `sha256:044f6a968095b5efa2be1fe4dd1da19dfedeae5ad9365cd2d0aac64e5a2843d4`. |
+| Release `prueba3-v1.0.0` | `validar` verde; `production` esperó mi aprobación; el digest de `sha-cd58d4a` y el de `prueba3-v1.0.0` son idénticos (promoción sin reconstruir); deploy verificado en el puerto 8082. |
+| Segunda versión (PR #4) | Staging `#2` verde sobre `40387c7`; release `prueba3-v1.1.0` desplegado y verificado. |
+| Rollback manual | Con aprobación; levantó `prueba3-v1.1.0`, la reemplazó por `prueba3-v1.0.0` (contenedor recreado) y verificó el resultado. |
+
+Las ejecuciones están en la pestaña [Actions](https://github.com/AleLinamol/devops_interview/actions) y las capturas en [`prueba-3/evidencia/`](prueba-3/evidencia/).
+
+## Uso de IA en la Prueba 3
+
+**Herramientas:** *Codex* como agente guía (preguntas, explicaciones y revisiones estáticas con documentación oficial; no implementó) y *Claude* para pulir los prompts, revisar y, a pedido mío, escribir los archivos. No usé servidores MCP en esta prueba.
+
+**Conceptos aplicados:** disparadores de GitHub Actions (filtros de rutas y de tags), permisos del `GITHUB_TOKEN`, GHCR (nombres en minúsculas y visibilidad), tags inmutables y digests, Environments con aprobación, promoción de imágenes sin reconstruir, Compose con variables y proyectos separados, verificación de despliegues y rollback, y seguridad en workflows (acciones fijadas por SHA, inyección por inputs).
+
+| Qué | Quién lo hizo | Cómo lo revisé y decidí |
+|---|---|---|
+| Requisitos y alternativas de plataforma | Codex las planteó; Claude las ordenó | Primero elegí kind; me di cuenta de que excedía la consigna y lo cambié por Compose en el runner, sin costo. |
+| `index.html`, `Dockerfile`, Compose, `deploy.sh` y los tres workflows | Claude, a pedido mío y con mis decisiones | Probé en Docker Desktop y Git Bash; después las ejecuciones reales en GitHub. |
+| Revisiones | Codex, en cuatro rondas | Aceptamos las correcciones útiles: verificar el contenido contra la propia imagen (si no, el rollback habría fallado), exigir staging verde antes del release, no ocultar errores de `imagetools` y validar antes de pedir la aprobación. |
+| Environment `production`, visibilidad del paquete, releases y aprobaciones | Yo | Desactivé el bypass de administradores para que la aprobación sea efectiva. |
+| Pruebas en GitHub y capturas | Yo | Están en `prueba-3/evidencia/`. |
+
+El detalle, con alternativas descartadas y la evidencia, está en [`prueba-3/ia-log.md`](prueba-3/ia-log.md).

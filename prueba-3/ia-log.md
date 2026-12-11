@@ -56,12 +56,45 @@ Carpeta propuesta: `prueba-3/evidencia/`. Los nombres son sugeridos y correspond
 | 7 | `07-staging-run-01-resumen.png` | Run #1, push en `main`, SHA `cd58d4a`, estado exitoso, duración total de 37 s y build completado. El resumen no muestra el paso de push desplegado. |
 | 8 | `08-actions-listado-workflows.png` | Actions lista los tres workflows y un run verde de staging. La presencia de release y rollback en el menú no acredita que se hayan ejecutado. |
 
-#### Pendiente y capturas faltantes
+#### Cierre de evidencia — Hito 3 completo
 
-| Ruta | Captura propuesta | Evidencia a obtener |
+Las pruebas locales quedan registradas arriba. En GitHub quedaron ejercitadas las tres rutas: staging, release y rollback. El inventario anterior (01–08) conserva sus nombres. Las capturas nuevas se identifican abajo por su orden en el último envío.
+
+- **GHCR.** El paquete `ghcr.io/alelinamol/nginx-prueba3` figura como público. Tras `docker logout ghcr.io`, el pull de `sha-cd58d4a` terminó correctamente con digest `sha256:044f6a96...`. **Latest** es un distintivo de la interfaz junto a esa versión. El tag visible y descargado es `sha-cd58d4a`. Según la autora, el pipeline nunca publica el tag Docker `latest`.
+- **Environment.** La captura 01 del envío anterior muestra la configuración guardada: revisora requerida AleLinamol, autoaprobación permitida, bypass administrativo desactivado y ramas/tags con `No restriction`.
+- **Release 1.0.0.** El run #1 del tag `prueba3-v1.0.0` sobre `cd58d4a` muestra `validar` exitoso en 13 s y `production` en espera. La autora informa que aprobó con «Aprobado: primer release prueba3-v1.0.0». El log de promoción muestra el mismo digest `sha256:044f6a96...` en origen y release. El deploy muestra contenedor saludable y `OK production` con `prueba3-v1.0.0` en `http://127.0.0.1:8082/`.
+- **Segunda versión.** El run #2 de staging, disparado por la integración del PR #4, terminó en Success sobre `40387c7`. La autora informa que el HTML agregó «Versión 1.1.0» y que el release separado `prueba3-v1.1.0` terminó en `OK production`. El log adjunto de esa imagen corresponde al arranque inicial dentro del rollback.
+- **Rollback.** El run manual #1 se lanzó desde `main` con `tag=prueba3-v1.0.0` y `current_tag=prueba3-v1.1.0`. Las capturas muestran espera y aprobación con «Aprobado: rollback a prueba3-v1.0.0». En el mismo job se verificó primero `prueba3-v1.1.0` (contenedor `32e973ee5245`) y después la recreación y verificación de `prueba3-v1.0.0` (contenedor `4f3907c9f6c6`), usando imágenes publicadas.
+
+| Captura nueva | Nombre propuesto en evidencia/ | Qué demuestra |
 | --- | --- | --- |
-| Staging / GHCR | `09-ghcr-paquete-publico.png` y `10-ghcr-pull-anonimo.png` | Visibilidad pública, tag publicado y descarga exitosa de ese tag desde un entorno sin credenciales de GHCR. |
-| Staging / filtro | `11-staging-filtro-caso-negativo.png` | Si se quiere demostrar la exclusividad del filtro, push a `main` sin cambios en el HTML y listado de Actions que muestre que ese SHA no generó un run de staging. |
-| Release | `12-release-validacion-y-espera.png`, `13-release-aprobacion.png` y `14-release-promocion-y-deploy.png` | Run de `prueba3-v1.0.0`, validación exitosa antes de la espera, aprobación efectiva y log de promoción con digests y verificación HTTP en production. |
-| Segunda versión | `15-staging-segunda-version.png` | Segundo run verde con otro tag y un cambio de HTML distinguible, con evidencia del contenido servido si no aparece en el log. |
-| Rollback | `16-rollback-inputs.png` y `17-rollback-run-y-deploy.png` | Ejecución manual con `current_tag` y `tag` de versiones distintas, aprobación y logs que muestren el arranque de la versión actual y la restauración de la anterior con verificación correcta, sin etapa de build. |
+| 1 | 09-ghcr-paquete-publico.png | Paquete público y referencia de descarga con tag por SHA. |
+| 2 | 10-ghcr-pull-anonimo.png | Logout y descarga exitosa, con digest. |
+| 3 | 18-release-run-en-cola.png | Release #1 en cola por tag y staging #1 verde sobre el mismo commit. |
+| 4 | 12-release-validacion-y-espera.png | Validación verde y production esperando revisión. |
+| 5 | 14-release-promocion-y-deploy.png | Parte de promoción: los digests de origen y release coinciden. |
+| 6 | 19-release-v1-0-0-deploy.png | Parte de deploy: pull, Healthy y OK production en 8082. |
+| 7 | 15-staging-segunda-version.png | PR #4 y run #2 verde sobre 40387c7. El HTML queda fuera del recorte. |
+| 8 | 16-rollback-inputs.png | Formulario manual en main con ambos tags. |
+| 9 | 20-rollback-espera.png | Run manual #1 esperando revisión de production. |
+| 10 | 21-rollback-aprobacion.png | Aprobación efectiva con el comentario y despliegue en curso. |
+| 11 | 22-rollback-version-inicial.png | Versión 1.1.0 levantada y verificada como estado inicial de la demo. |
+| 12 | 17-rollback-run-y-deploy.png | Contenedor recreado y verificación de la versión 1.0.0 restaurada. |
+
+#### Capturas no incluidas
+
+Las tres rutas remotas quedaron probadas. Las siguientes capturas se omiten del inventario:
+
+- Diff del PR #4: no incluido. `15-staging-segunda-version.png` cubre la ejecución exitosa del PR. La línea «Versión 1.1.0» se puede verificar en `prueba-3/index.html`; el recorte de Actions no muestra el diff.
+- Caso negativo del filtro de rutas: no incluido. `07-staging-run-01-resumen.png` y `15-staging-segunda-version.png` cubren los casos positivos. No se documenta una prueba de un push excluido.
+- Log del deploy separado de la versión 1.1.0: no incluido. `22-rollback-version-inicial.png` cubre el arranque y la verificación de esa imagen dentro del rollback. El release separado se registra según el relato de la autora.
+- Aprobación del primer release: no incluida. `12-release-validacion-y-espera.png` y `19-release-v1-0-0-deploy.png` cubren la espera y el deploy posterior. El comentario de aprobación se registra según el relato de la autora. `21-rollback-aprobacion.png` muestra la aprobación efectiva del rollback.
+
+
+#### Límites para el README
+
+- Los servicios y sus puertos locales existen durante el job. GHCR conserva las imágenes publicadas.
+- La autora pudo iniciar y aprobar el despliegue. El Environment tiene el bypass administrativo desactivado y permite refs sin restricción propia de ramas o tags.
+- El rollback demuestra el cambio de versión dentro de un mismo job. `current_tag` prepara el estado inicial en un runner nuevo.
+- Compose despliega por tag. Los digests observados sirven como evidencia de esa promoción y las referencias de deploy quedan sujetas a que se mueva el tag.
+- Los tags de staging usan siete caracteres del SHA, con posibilidad de colisión. Una nueva ejecución del mismo commit reutiliza su tag.
