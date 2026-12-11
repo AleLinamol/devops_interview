@@ -1,0 +1,84 @@
+# Backend (Django + Gunicorn). Una réplica con estrategia Recreate: el entrypoint de la imagen
+# aplica las migraciones al arrancar, así que no deben solaparse dos Pods durante una actualización.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: craftech
+spec:
+  selector:
+    app: backend
+  ports:
+    - name: http
+      port: 8000        # puerto del Service: es el que usa nginx (http://backend:8000)
+      targetPort: 8000  # puerto en el que escucha Gunicorn dentro del contenedor
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: craftech
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: backend
+          image: craftech-backend:1.0.0   # imagen local cargada con "kind load docker-image"
+          imagePullPolicy: IfNotPresent   # usa la copia local; no intenta descargarla de un registry
+          ports:
+            - containerPort: 8000
+          env:
+            - name: SQL_ENGINE
+              valueFrom:
+                configMapKeyRef: { name: app-config, key: SQL_ENGINE }
+            - name: SQL_HOST
+              valueFrom:
+                configMapKeyRef: { name: app-config, key: SQL_HOST }
+            - name: SQL_PORT
+              valueFrom:
+                configMapKeyRef: { name: app-config, key: SQL_PORT }
+            # Los mismos valores que usa PostgreSQL, con los nombres que espera Django.
+            - name: SQL_DATABASE
+              valueFrom:
+                configMapKeyRef: { name: app-config, key: POSTGRES_DB }
+            - name: SQL_USER
+              valueFrom:
+                configMapKeyRef: { name: app-config, key: POSTGRES_USER }
+            - name: SQL_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: app-secret, key: POSTGRES_PASSWORD }
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: app-secret, key: SECRET_KEY }
+            - name: DEBUG
+              valueFrom:
+                configMapKeyRef: { name: app-config, key: DEBUG }
+            - name: DJANGO_ALLOWED_HOSTS
+              valueFrom:
+                configMapKeyRef: { name: app-config, key: DJANGO_ALLOWED_HOSTS }
+            - name: LOAD_DEMO_DATA
+              valueFrom:
+                configMapKeyRef: { name: app-config, key: LOAD_DEMO_DATA }
+          # Gunicorn solo abre el puerto 8000 después de que el entrypoint terminó de migrar.
+          # Un chequeo TCP evita depender del encabezado Host (ALLOWED_HOSTS) y de rutas de la API.
+          # Límite: no comprueba por sí solo la conexión con la base; eso lo cubre la prueba de punta a punta.
+          startupProbe:
+            tcpSocket:
+              port: 8000
+            periodSeconds: 5
+            failureThreshold: 30   # hasta 150 s para esperar a la base y migrar
+          readinessProbe:
+            tcpSocket:
+              port: 8000
+            periodSeconds: 10
+            timeoutSeconds: 3

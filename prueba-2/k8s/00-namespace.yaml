@@ -1,0 +1,5 @@
+# Aísla todos los recursos de la aplicación. Para borrar todo: kubectl delete namespace craftech
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: craftech
