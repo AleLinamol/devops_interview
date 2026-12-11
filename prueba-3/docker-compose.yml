@@ -1,0 +1,15 @@
+# Un solo servicio, parametrizado. El ambiente se elige con:
+#   docker compose -p prueba3-<ambiente> --env-file env/<ambiente>.env up -d
+# - HOST_PORT sale del archivo de variables del ambiente.
+# - IMAGE_REF (imagen completa con tag) la define quien despliega (el pipeline).
+services:
+  web:
+    image: ${IMAGE_REF:?Falta IMAGE_REF (imagen con tag, ej. ghcr.io/usuario/nginx-prueba3:sha-abc1234)}
+    ports:
+      - "127.0.0.1:${HOST_PORT:?Falta HOST_PORT (usar --env-file env/<ambiente>.env)}:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
