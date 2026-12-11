@@ -1,6 +1,6 @@
 # Prueba técnica DevOps · Craftech
 
-Entrega de la prueba técnica de DevOps (nivel **Semi Senior**). Todo vive en este único repositorio, con una rama por prueba que se integra a `main` mediante pull request.
+Entrega de la prueba técnica de DevOps. Todo vive en este único repositorio, con una rama por prueba que se integra a `main` mediante pull request.
 
 | Prueba | Contenido | Dónde |
 |---|---|---|
