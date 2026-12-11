@@ -1,0 +1,54 @@
+name: Prueba 3 - rollback de production
+
+# Manual: se elige el tag de imagen a restaurar. No construye nada, redespliega
+# una imagen ya publicada. Debe vivir en la rama por defecto (main) para poder correr.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag de la imagen a restaurar (ej. prueba3-v1.0.0 o sha-abc1234)"
+        required: true
+        type: string
+      current_tag:
+        description: "Opcional: tag que esta corriendo y se revierte (lo levanta antes para mostrar la reversion)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: production
+    # Los inputs se pasan por variables de entorno (nunca interpolados en el script).
+    env:
+      TARGET_TAG: ${{ inputs.tag }}
+      CURRENT_TAG: ${{ inputs.current_tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validar los tags ingresados
+        run: |
+          re='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
+          [[ "$TARGET_TAG" =~ $re ]] || { echo "::error::Tag invalido: tag" >&2; exit 1; }
+          if [ -n "$CURRENT_TAG" ]; then
+            [[ "$CURRENT_TAG" =~ $re ]] || { echo "::error::Tag invalido: current_tag" >&2; exit 1; }
+          fi
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nginx-prueba3" >> "$GITHUB_ENV"
+
+      - name: Login en GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Levantar la version a revertir (solo demostracion)
+        if: ${{ inputs.current_tag != '' }}
+        run: bash prueba-3/scripts/deploy.sh production "${IMAGE}:${CURRENT_TAG}"
+
+      - name: Rollback a la version elegida
+        run: bash prueba-3/scripts/deploy.sh production "${IMAGE}:${TARGET_TAG}"

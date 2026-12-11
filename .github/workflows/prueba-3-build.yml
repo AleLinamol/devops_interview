@@ -1,0 +1,63 @@
+name: Prueba 3 - build, publicacion y deploy a staging
+
+# Se dispara solo cuando cambia el index.html de la prueba 3 en main.
+# Las rutas del filtro se leen desde la raiz del repositorio.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "prueba-3/index.html"
+
+permissions:
+  contents: read   # leer el codigo
+  packages: write  # publicar en GitHub Container Registry
+
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    steps:
+      # Acciones fijadas por SHA de commit (referencia inmutable); la version va en el comentario.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Calcular nombre de imagen y tag
+        # GHCR exige minusculas y el usuario tiene mayusculas.
+        # Tag derivado del commit (sha corto); no se usa "latest".
+        run: |
+          echo "IMAGE_REF=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nginx-prueba3:sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Login en GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build y push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: prueba-3
+          push: true
+          tags: ${{ env.IMAGE_REF }}
+
+      - name: Estado previo de staging (version anterior simulada)
+        # El runner es efimero: para demostrar una ACTUALIZACION se levanta antes
+        # una version base y luego se reemplaza por la imagen recien publicada.
+        working-directory: prueba-3
+        run: |
+          export IMAGE_REF=nginx:1.28-alpine   # solo vale dentro de este paso
+          docker compose -p prueba3-staging --env-file env/staging.env up -d --wait
+          OLD_CID="$(docker compose -p prueba3-staging --env-file env/staging.env ps -q web)"
+          [ -n "$OLD_CID" ] || { echo "No se pudo levantar la version previa" >&2; exit 1; }
+          echo "OLD_CID=${OLD_CID}" >> "$GITHUB_ENV"
+
+      - name: Deploy a staging y verificacion
+        run: bash prueba-3/scripts/deploy.sh staging "$IMAGE_REF"
+
+      - name: Verificar que el contenedor fue recreado
+        working-directory: prueba-3
+        run: |
+          NEW_CID="$(IMAGE_REF="$IMAGE_REF" docker compose -p prueba3-staging --env-file env/staging.env ps -q web)"
+          [ -n "$NEW_CID" ] && [ -n "$OLD_CID" ] || { echo "Falta un ID de contenedor" >&2; exit 1; }
+          [ "$NEW_CID" != "$OLD_CID" ] || { echo "El contenedor no se actualizo" >&2; exit 1; }
+          echo "Actualizado: ${OLD_CID:0:12} -> ${NEW_CID:0:12}"
