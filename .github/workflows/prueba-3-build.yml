@@ -47,7 +47,9 @@ jobs:
         run: |
           export IMAGE_REF=nginx:1.28-alpine   # solo vale dentro de este paso
           docker compose -p prueba3-staging --env-file env/staging.env up -d --wait
-          echo "OLD_CID=$(docker compose -p prueba3-staging --env-file env/staging.env ps -q web)" >> "$GITHUB_ENV"
+          OLD_CID="$(docker compose -p prueba3-staging --env-file env/staging.env ps -q web)"
+          [ -n "$OLD_CID" ] || { echo "No se pudo levantar la version previa" >&2; exit 1; }
+          echo "OLD_CID=${OLD_CID}" >> "$GITHUB_ENV"
 
       - name: Deploy a staging y verificacion
         run: bash prueba-3/scripts/deploy.sh staging "$IMAGE_REF"
@@ -56,5 +58,6 @@ jobs:
         working-directory: prueba-3
         run: |
           NEW_CID="$(IMAGE_REF="$IMAGE_REF" docker compose -p prueba3-staging --env-file env/staging.env ps -q web)"
+          [ -n "$NEW_CID" ] && [ -n "$OLD_CID" ] || { echo "Falta un ID de contenedor" >&2; exit 1; }
           [ "$NEW_CID" != "$OLD_CID" ] || { echo "El contenedor no se actualizo" >&2; exit 1; }
           echo "Actualizado: ${OLD_CID:0:12} -> ${NEW_CID:0:12}"
