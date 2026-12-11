@@ -1,0 +1,17 @@
+# Configuración NO sensible. Las contraseñas y la SECRET_KEY van en el Secret (02-secret.example.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: craftech
+data:
+  # Base de datos: los usa PostgreSQL y también el backend (una sola fuente de verdad).
+  POSTGRES_DB: core
+  POSTGRES_USER: craftech
+  # Backend (Django)
+  SQL_ENGINE: django.db.backends.postgresql
+  SQL_HOST: db            # nombre del Service de PostgreSQL (DNS interno del namespace)
+  SQL_PORT: "5432"
+  DEBUG: "0"
+  DJANGO_ALLOWED_HOSTS: localhost 127.0.0.1
+  LOAD_DEMO_DATA: "1"     # solo en local: crea el usuario de demostración si no hay usuarios

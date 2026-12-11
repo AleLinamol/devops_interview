@@ -5,7 +5,7 @@ Entrega de la prueba técnica de DevOps (nivel **Semi Senior**). Todo vive en es
 | Prueba | Contenido | Dónde |
 |---|---|---|
 | 1 | Diagrama de red en AWS y descripción | [`prueba-1/`](prueba-1/descripcion.md) |
-| 2 | Dockerización de Django + React con Docker Compose, y despliegue en AWS | [`prueba-2/`](#prueba-2--dockerización-de-django--react) |
+| 2 | Dockerización de Django + React con Docker Compose, despliegue en AWS y Kubernetes local con kind | [`prueba-2/`](#prueba-2--dockerización-de-django--react) |
 | 3 | Dockerfile de nginx y pipeline de CI/CD (staging, production y rollback) | [`prueba-3/`](#prueba-3--cicd-con-nginx) |
 
 ## Uso de IA
@@ -168,6 +168,104 @@ Grupos de seguridad (cada uno acepta solo lo imprescindible): ALB ← internet (
 - **Usuario de demostración:** debe quedar desactivado (`LOAD_DEMO_DATA=0`). La comprobación de "ya hay usuarios" y la carga del fixture son pasos separados, así que tampoco son seguras con varias réplicas simultáneas.
 - **No se validó en una cuenta real:** el arranque conjunto de las tareas, Service Connect, la conexión a RDS y el flujo HTTPS en `sa-east-1` están diseñados contra la documentación oficial, pero no ejecutados.
 - **Variante con S3 y CloudFront:** el frontend es estático, así que podría servirse desde S3 con CloudFront, con el navegador llamando al dominio público de la API (el ALB del backend). Es la arquitectura de la Prueba 1 y sería la evolución natural; se mantuvo el contenedor de nginx porque es lo que pide la consigna de esta prueba.
+
+## Despliegue en Kubernetes local (kind)
+
+Además de Docker Compose, la aplicación se despliega en un clúster local con **kind**, con manifiestos propios (sin Helm) en [`prueba-2/k8s/`](prueba-2/k8s/). Recorrido de una petición: `localhost:8080` → NodePort del nodo → **Traefik** → **Ingress** → Service `frontend` → nginx → (`/api/`) Service `backend` → Django → Service `db` → PostgreSQL.
+
+### Requisitos
+
+Docker Desktop en ejecución, [`kind`](https://kind.sigs.k8s.io/) y `kubectl`. Antes de empezar, comprobá que `kind version` y `kubectl version --client` respondan. Los comandos son de PowerShell y se ejecutan **desde la raíz del repositorio**. El puerto 8080 de tu máquina tiene que estar libre (si tenés Compose levantado, `docker compose -f prueba-2/docker-compose.yml down` desde la raíz; si un `kubectl port-forward` anterior usa ese puerto, detenelo).
+
+### Levantar el clúster desde cero
+
+```powershell
+# 1. Clúster con el puerto 8080 de tu máquina conectado al nodo
+kind create cluster --name craftech --config prueba-2/k8s/kind-config.yaml
+kubectl config current-context        # debe decir: kind-craftech
+
+# 2. Imágenes locales con tag explícito, cargadas en el nodo (sin registry)
+docker build -t craftech-backend:1.0.0 prueba-2/backend
+docker build -t craftech-frontend:1.0.0 prueba-2/frontend
+kind load docker-image craftech-backend:1.0.0 --name craftech
+kind load docker-image craftech-frontend:1.0.0 --name craftech
+
+# 3. Namespace y configuración
+kubectl apply -f prueba-2/k8s/00-namespace.yaml
+kubectl apply -f prueba-2/k8s/01-configmap.yaml
+
+# 4. Secret con valores ingresados en tu máquina (no se guardan en ningún archivo)
+$pgPass = Read-Host "Clave de PostgreSQL"
+$djKey  = Read-Host "SECRET_KEY de Django (un valor largo y aleatorio)"
+kubectl create secret generic app-secret -n craftech --from-literal=POSTGRES_PASSWORD="$pgPass" --from-literal=SECRET_KEY="$djKey"
+
+# 5. PostgreSQL, y esperar a que esté listo
+kubectl apply -f prueba-2/k8s/03-db.yaml
+kubectl rollout status statefulset/db -n craftech --timeout=180s
+
+# 6. Backend y frontend
+kubectl apply -f prueba-2/k8s/04-backend.yaml
+kubectl apply -f prueba-2/k8s/05-frontend.yaml
+kubectl rollout status deployment/backend -n craftech --timeout=180s
+kubectl rollout status deployment/frontend -n craftech --timeout=180s
+
+# 7. Controlador de Ingress y regla de entrada
+kubectl apply -f prueba-2/k8s/06-traefik.yaml
+kubectl rollout status deployment/traefik -n traefik --timeout=180s
+kubectl apply -f prueba-2/k8s/07-ingress.yaml
+```
+
+Los archivos se aplican **uno por uno** y no con `kubectl apply -f prueba-2/k8s/`: esa carpeta incluye `02-secret.example.yaml`, una plantilla que crearía el Secret con valores de ejemplo, y `kind-config.yaml`, que no es un recurso de Kubernetes.
+
+### Verificar
+
+```powershell
+kubectl get pods -A
+kubectl get pvc,svc,ingress -n craftech
+```
+
+Abrí **http://localhost:8080**, registrate con cualquier correo con formato válido e iniciá sesión: el login pasa por Traefik, nginx, Django y PostgreSQL. Para detener o reiniciar todo, ver la sección siguiente.
+
+### Detener y volver a empezar
+
+```powershell
+# Antes de levantar Kubernetes, si Compose está usando el puerto 8080:
+docker compose -f prueba-2/docker-compose.yml down
+
+# Para borrar el clúster y empezar de cero (borra también la base de datos):
+kind delete cluster --name craftech
+```
+
+Las dos formas de ejecución usan el puerto 8080, así que no pueden estar activas a la vez. Compose guarda sus datos en un volumen propio y el clúster en el suyo: borrar uno no afecta al otro.
+
+### Por qué esta estructura
+
+| Recurso | Qué resuelve |
+|---|---|
+| **Namespace** `craftech` | Agrupa los recursos de la aplicación y acota sus nombres: permite usar `db`, `backend` y `frontend` como DNS interno y borrar todo junto. No aísla el tráfico de red (eso requeriría una NetworkPolicy). |
+| **ConfigMap** `app-config` | Configuración no sensible (usuario y nombre de la base, host, `DEBUG`, hosts permitidos). Una sola fuente para PostgreSQL y Django. |
+| **Secret** `app-secret` | `POSTGRES_PASSWORD` y `SECRET_KEY`. La clave de la base es una sola; Django la lee como `SQL_PASSWORD`. Se crea por comando para que no haya valores en el repositorio. |
+| **StatefulSet + PVC** (PostgreSQL) | Identidad estable (`db-0`) y almacenamiento propio: si se reemplaza el Pod, vuelve a usar el mismo volumen. Se eligió en lugar de un Deployment por ese motivo. |
+| **Services `db-headless` y `db`** | El headless gobierna la identidad del StatefulSet; `db` (ClusterIP) es el nombre que usa Django. |
+| **Deployment + Service `backend`** | Una réplica con estrategia `Recreate`, porque el entrypoint migra al arrancar y no deben solaparse dos Pods. Puerto 8000, el que usa nginx. |
+| **Deployment + Service `frontend`** | Sin estado: dos réplicas con `RollingUpdate`. nginx sirve React y reenvía `/api/` a `http://backend:8000`, así que el navegador usa un solo origen. |
+| **Traefik** (Namespace, ServiceAccount, ClusterRole y binding, IngressClass, Deployment, Service NodePort) | Controlador que aplica las reglas de Ingress. Se escribió con manifiestos propios porque la consigna no pide Helm. Sus permisos son de lectura sobre Ingress, IngressClasses, Services, EndpointSlices, Secrets, ConfigMaps y Nodes (más amplios de lo que necesita esta aplicación; en un ambiente real se recortarían), con un permiso acotado para actualizar el estado del Ingress. |
+| **Ingress** `app` | Envía `/` al Service `frontend`. No define `host`: alcanza con `localhost` y evita tocar el archivo `hosts` y la configuración de Django. |
+
+### Variables de entorno y secretos en un ambiente real
+
+- **ConfigMap:** solo valores no sensibles, versionados con el código y distintos por ambiente.
+- **Secrets:** un gestor externo (AWS Secrets Manager, por ejemplo) sincronizado al clúster con un operador o con un driver CSI configurado para crear el objeto `Secret` (si solo se montara como archivo, la aplicación tendría que leerlo de ahí), en lugar de crearlos a mano. Los Secrets de Kubernetes están codificados en base64, no cifrados: por defecto se guardan sin cifrar en etcd, así que en un clúster real se activa el **cifrado en reposo** y se limita con **RBAC** quién puede leerlos.
+- **Rotación:** Django recibe la clave como variable de entorno, que no se actualiza en un Pod que ya corre. Se rota la credencial en el gestor y en el rol de PostgreSQL, se actualiza el Secret y se reinicia el Deployment (`kubectl rollout restart`). Con un solo rol en la base, cambiar su contraseña antes de reiniciar Django puede causar una interrupción breve; un esquema con dos credenciales válidas a la vez la evitaría.
+
+### Comportamiento y límites
+
+- **El backend se reinició hasta 3 veces cuando se aplicó todo junto:** el entrypoint ejecuta `migrate`, y si PostgreSQL todavía no acepta conexiones falla y termina. Kubernetes reinicia el contenedor y, cuando la base responde, pasa a `Running`. La `startupProbe` solo da margen para que abra el puerto: no evita esa salida. La secuencia de arriba espera a PostgreSQL antes de crear el backend, así que normalmente no se reinicia. Un `initContainer` que espere a la base incorporaría esa espera al Pod, pero tampoco garantiza que `migrate` nunca falle.
+- **Las sondas TCP solo comprueban que Gunicorn abrió el puerto 8000.** La validación completa es el registro y el login desde el navegador.
+- **`imagePullPolicy: IfNotPresent`** usa la imagen local solo si está cargada en el nodo (`kind load docker-image`). Si falta, Kubernetes intenta descargarla de un registry y puede fallar.
+- **`maxUnavailable: 0` del frontend** limita la indisponibilidad planificada del frontend durante una actualización, sin garantizar capacidad ante fallos de Pods. Tampoco mantiene disponible la API cuando el backend se reemplaza con `Recreate`: hay una interrupción breve.
+- **Alcance:** clúster local de un nodo, una réplica de PostgreSQL y una del backend, acceso solo desde `127.0.0.1:8080`, Secrets sin cifrado en reposo. Reemplazar `db-0` conserva los datos (se probó); borrar el clúster los elimina.
+- **Evidencia:** capturas en [`prueba-2/evidencia/`](prueba-2/evidencia/) (`k8s-01` a `k8s-05`).
 
 ## Riesgos y límites de esta entrega
 

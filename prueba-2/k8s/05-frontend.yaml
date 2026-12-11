@@ -1,0 +1,49 @@
+# Frontend (nginx con la app de React). Sin estado: dos réplicas con RollingUpdate.
+# nginx reenvía /api/ a http://backend:8000 (Service del backend en el mismo namespace).
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: craftech
+spec:
+  selector:
+    app: frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: craftech
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0   # nunca baja de 2 Pods listos durante una actualización
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+        - name: frontend
+          image: craftech-frontend:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 80
+          # El frontend no necesita variables: la API se alcanza por la ruta relativa /api/.
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            periodSeconds: 5
+            timeoutSeconds: 3
