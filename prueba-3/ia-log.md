@@ -13,3 +13,6 @@
 
 - La autora pidió a Claude escribir prueba-3/index.html, prueba-3/Dockerfile y .github/workflows/prueba-3-build.yml para avanzar más rápido. Claude redactó la página de bienvenida, el Dockerfile con nginx:1.28-alpine y el workflow de build y publicación en GHCR.
 - Codex revisó los tres archivos y guió el diseño del paso de despliegue con Compose y verificación HTTP.
+
+- La autora pidió a Claude aplicar la revisión del bloque 1 y redactar el bloque 2. Claude fijó las acciones por SHA, ajustó los comentarios y escribió Compose, los archivos de variables, el script de deploy y la actualización simulada de staging.
+- Codex revisó el renderizado de Compose, la espera de salud, el paso de variables, la comprobación de recreación y la reutilización del deploy para production y rollback.
