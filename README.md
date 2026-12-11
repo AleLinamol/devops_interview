@@ -226,7 +226,7 @@ prueba-3/
 
 **Cómo se verifica cada deploy** (`deploy.sh`): corre la imagen pedida (por referencia y por ID), el puerto responde `200` con tiempo máximo por intento y el cuerpo servido es exactamente el `index.html` **que trae esa imagen** (por eso sirve también para versiones anteriores).
 
-**Versionado:** cada build de staging se etiqueta con un identificador derivado del commit (`sha-cd58d4a`; un reintento del mismo commit reutiliza el tag) y cada release suma un tag de versión (`prueba3-v1.0.0`) **sobre la misma imagen** (mismo digest). Ningún ambiente usa `latest`, y el pipeline nunca publica ese tag.
+**Versionado:** cada build de staging se etiqueta con un identificador derivado del commit (`sha-cd58d4a`; el commit es la unidad de versionado, como sugiere la consigna, así que un reintento del mismo commit reutiliza el tag y publica el mismo código) y cada release suma un tag de versión (`prueba3-v1.0.0`) **sobre la misma imagen** (mismo digest). Ningún ambiente usa `latest`, y el pipeline nunca publica ese tag.
 
 **Ambientes independientes:** staging y production son dos proyectos de Compose (`prueba3-staging` y `prueba3-production`), con contenedor, red y puerto propios (`8081` y `8082`, solo en `127.0.0.1`).
 
@@ -308,7 +308,7 @@ Las ejecuciones están en la pestaña [Actions](https://github.com/AleLinamol/de
 
 **Herramientas:** *Codex* como agente guía (preguntas, explicaciones y revisiones estáticas con documentación oficial; no implementó) y *Claude* para pulir los prompts, revisar y, a pedido mío, escribir los archivos. No usé servidores MCP en esta prueba.
 
-**Conceptos aplicados:** disparadores de GitHub Actions (filtros de rutas y de tags), permisos del `GITHUB_TOKEN`, GHCR (nombres en minúsculas y visibilidad), tags inmutables y digests, Environments con aprobación, promoción de imágenes sin reconstruir, Compose con variables y proyectos separados, verificación de despliegues y rollback, y seguridad en workflows (acciones fijadas por SHA, inyección por inputs).
+**Conceptos aplicados:** disparadores de GitHub Actions (filtros de rutas y de tags), permisos del `GITHUB_TOKEN`, GHCR (nombres en minúsculas y visibilidad), tags de versión y digests, Environments con aprobación, promoción de imágenes sin reconstruir, Compose con variables y proyectos separados, verificación de despliegues y rollback, y seguridad en workflows (acciones fijadas por SHA, inyección por inputs).
 
 | Qué | Quién lo hizo | Cómo lo revisé y decidí |
 |---|---|---|
