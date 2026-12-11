@@ -1,10 +1,10 @@
 # Prueba técnica DevOps · Craftech
 
-Entrega de la prueba técnica de DevOps (nivel **Semi Senior**: incluye los desafíos adicionales). Todo vive en este único repositorio, con una rama por prueba que se integra a `main` mediante pull request.
+Entrega de la prueba técnica de DevOps (nivel **Semi Senior**). Todo vive en este único repositorio, con una rama por prueba que se integra a `main` mediante pull request.
 
 | Prueba | Contenido | Dónde |
 |---|---|---|
-| 1 | Diagrama de red en AWS, descripción y costos | [`prueba-1/`](prueba-1/descripcion.md) |
+| 1 | Diagrama de red en AWS y descripción | [`prueba-1/`](prueba-1/descripcion.md) |
 | 2 | Dockerización de Django + React con Docker Compose, y despliegue en AWS | [`prueba-2/`](#prueba-2--dockerización-de-django--react) |
 | 3 | Dockerfile de nginx y pipeline de CI/CD (staging, production y rollback) | [`prueba-3/`](#prueba-3--cicd-con-nginx) |
 
@@ -110,7 +110,7 @@ Se mantuvieron al mínimo y se hicieron en un commit aparte. Ningún cambio toca
 
 ## Despliegue en AWS
 
-> **Alcance:** esta guía describe cómo desplegar las mismas imágenes en AWS. **No la ejecuté en una cuenta real**: es el procedimiento diseñado y justificado, que se valida al desplegar. Es coherente con la arquitectura de la [Prueba 1](prueba-1/descripcion.md) (región São Paulo, `sa-east-1`).
+> **Alcance:** esta guía describe cómo desplegar las mismas imágenes en AWS. **No la ejecuté en una cuenta real**: es el procedimiento diseñado y justificado, que se valida al desplegar. Sigue el mismo esquema que la arquitectura de la [Prueba 1](prueba-1/descripcion.md) (VPC con dos zonas, ALB público, tareas en subredes privadas y RDS Multi-AZ); la región elegida acá es São Paulo (`sa-east-1`).
 
 ### Qué servicios y por qué
 
@@ -123,7 +123,7 @@ Se mantuvieron al mínimo y se hicieron en un commit aparte. Ningún cambio toca
 | Secretos | **AWS Secrets Manager** | `SECRET_KEY` y la clave de la base se inyectan al contenedor; no van en la imagen ni en el repositorio. |
 | Logs | **CloudWatch Logs** (driver `awslogs`) | Ya se escribe a la salida estándar, que es lo que recoge. |
 
-**Alternativas descartadas:** *EC2 con Docker Compose* (hay que administrar y parchear servidores y no hay conmutación automática); *EKS* (Kubernetes completo es excesivo para tres contenedores; el desafío adicional de esta prueba cubre Kubernetes en local); *Elastic Beanstalk / App Runner* (menos control sobre la red entre servicios y no coinciden con el diseño de la Prueba 1).
+**Alternativas descartadas:** *EC2 con Docker Compose* (hay que administrar y parchear servidores y no hay conmutación automática); *EKS* (Kubernetes completo es excesivo para tres contenedores); *Elastic Beanstalk / App Runner* (menos control sobre la red entre servicios y no coinciden con el diseño de la Prueba 1).
 
 ### Cómo se conectan las piezas
 
@@ -167,7 +167,7 @@ Grupos de seguridad (cada uno acepta solo lo imprescindible): ALB ← internet (
 - **Migraciones y réplicas:** `entrypoint.sh` migra al arrancar, y un override de comando de ECS no lo evita (el entrypoint corre igual). Con varias réplicas desde el inicio, dos tareas podrían migrar a la vez. La evolución natural es agregar una variable (por ejemplo `RUN_MIGRATIONS`) al entrypoint para desactivar la migración, y correr `python manage.py migrate` como una tarea única (`aws ecs run-task`) antes de cada despliegue. No se implementó.
 - **Usuario de demostración:** debe quedar desactivado (`LOAD_DEMO_DATA=0`). La comprobación de "ya hay usuarios" y la carga del fixture son pasos separados, así que tampoco son seguras con varias réplicas simultáneas.
 - **No se validó en una cuenta real:** el arranque conjunto de las tareas, Service Connect, la conexión a RDS y el flujo HTTPS en `sa-east-1` están diseñados contra la documentación oficial, pero no ejecutados.
-- **Variante con S3 y CloudFront:** el frontend es estático, así que podría servirse desde S3 con CloudFront, con `/api/*` hacia el ALB del backend. Es la arquitectura de la Prueba 1 y sería la evolución natural; se mantuvo el contenedor de nginx porque es lo que pide la consigna de esta prueba.
+- **Variante con S3 y CloudFront:** el frontend es estático, así que podría servirse desde S3 con CloudFront, con el navegador llamando al dominio público de la API (el ALB del backend). Es la arquitectura de la Prueba 1 y sería la evolución natural; se mantuvo el contenedor de nginx porque es lo que pide la consigna de esta prueba.
 
 ## Riesgos y límites de esta entrega
 
@@ -197,7 +197,7 @@ El detalle completo, con las alternativas descartadas y las correcciones, está 
 
 # Prueba 3 · CI/CD con nginx
 
-Una imagen de nginx con su `index.html` por defecto, construida y desplegada por **GitHub Actions**, publicada en **GitHub Container Registry (GHCR)** y desplegada con **Docker Compose** dentro del runner de GitHub. Incluye el desafío adicional: staging y production independientes, tags por commit y por versión (nunca solo `latest`) y rollback.
+Una imagen de nginx con su `index.html` por defecto, construida y desplegada por **GitHub Actions**, publicada en **GitHub Container Registry (GHCR)** y desplegada con **Docker Compose** dentro del runner de GitHub. Incluye staging y production independientes, tags por commit y por versión (nunca solo `latest`) y rollback.
 
 ```
 prueba-3/
@@ -274,7 +274,7 @@ IMAGE_REF=x docker compose -p prueba3-production --env-file env/production.env d
 |---|---|---|
 | **GitHub Actions** | El código ya está en GitHub, no hay que integrar otro servicio y los runners son gratuitos en repositorios públicos. | GitLab CI, CircleCI: obligan a conectar otra plataforma. |
 | **GHCR** | Se publica con el `GITHUB_TOKEN` de la ejecución, sin credenciales aparte ni límites de descarga como los de Docker Hub. | Docker Hub. |
-| **Docker Compose en el runner** | No tengo infraestructura propia ni quiero pagar una VM. Compose es una de las plataformas sugeridas y alcanza para dos ambientes con puertos distintos. | VM remota con SSH (costo y mantenimiento); runner propio en mi PC (riesgoso en un repositorio público); kind/Kubernetes (excede el alcance; lo uso en la Prueba 2). |
+| **Docker Compose en el runner** | No tengo infraestructura propia ni quiero pagar una VM. Compose es una de las plataformas sugeridas y alcanza para dos ambientes con puertos distintos. | VM remota con SSH (mantenimiento); runner propio en mi PC (riesgoso en un repositorio público); kind/Kubernetes (excede el alcance de esta prueba). |
 | **Promover la imagen de staging al release** | Se despliega en production exactamente lo que se probó en staging. | Reconstruir desde el tag (podría producir una imagen distinta). |
 | **Rollback como workflow manual con el tag como parámetro** | Vuelve a una versión ya publicada sin reconstruir; el input se valida y se pasa por variable de entorno. | Revertir el commit y esperar un build nuevo (más lento y cambia la imagen). |
 | **Acciones fijadas por SHA y permisos mínimos por job** | Referencias inmutables y menor superficie si una acción se compromete. | Etiquetas de versión mutables (`@v4`). |
@@ -312,7 +312,7 @@ Las ejecuciones están en la pestaña [Actions](https://github.com/AleLinamol/de
 
 | Qué | Quién lo hizo | Cómo lo revisé y decidí |
 |---|---|---|
-| Requisitos y alternativas de plataforma | Codex las planteó; Claude las ordenó | Primero elegí kind; me di cuenta de que excedía la consigna y lo cambié por Compose en el runner, sin costo. |
+| Requisitos y alternativas de plataforma | Codex las planteó; Claude las ordenó | Primero elegí kind; me di cuenta de que excedía la consigna y lo cambié por Compose en el runner. |
 | `index.html`, `Dockerfile`, Compose, `deploy.sh` y los tres workflows | Claude, a pedido mío y con mis decisiones | Probé en Docker Desktop y Git Bash; después las ejecuciones reales en GitHub. |
 | Revisiones | Codex, en cuatro rondas | Aceptamos las correcciones útiles: verificar el contenido contra la propia imagen (si no, el rollback habría fallado), exigir staging verde antes del release, no ocultar errores de `imagetools` y validar antes de pedir la aprobación. |
 | Environment `production`, visibilidad del paquete, releases y aprobaciones | Yo | Desactivé el bypass de administradores para que la aprobación sea efectiva. |

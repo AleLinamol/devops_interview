@@ -1,35 +1,32 @@
-# Plataforma web para psicólogos: arquitectura en AWS
+# Aplicación web en AWS: arquitectura propuesta
 
 ![Diagrama de red](Diagrama-Craftech.drawio.png)
 
 ## La aplicación
 
-Se trata de una app en la que cada psicólogo inicia sesión y gestiona sus pacientes mediante fichas con su nombre y forma de contacto, y una agenda de turnos que consta de fecha, hora y modalidad (presencial o virtual) y notas de consulta que solo él pueda visualizar. Los pacientes no usan la plataforma, solo reciben una notificación por WhatsApp o correo con la información de su siguiente turno.
-
-Se dimensionó para unos 3000 psicólogos registrados, 1000 activos por día y entre 100 y 150 concurrentes en el horario pico. Son supuestos, sin datos reales.
+Una aplicación web genérica: un frontend en JavaScript que consume una API, datos relacionales, datos de estructura variable consultados por clave y dos microservicios externos. Se dimensionó, sin datos reales, para unos miles de usuarios registrados, unos mil activos por día y entre 100 y 150 concurrentes en el pico.
 
 ## Decisiones de arquitectura
 
-- **Región São Paulo (sa-east-1)**, por la latencia para usuarios en Argentina (donde se concentra la mayoría).
-- **Una VPC con dos zonas de disponibilidad.** Cada zona tiene una subred pública (NAT Gateway; el ALB abarca ambas) y una privada (tareas e instancias de RDS). El ALB reparte las peticiones entre las tareas de las dos zonas. Solo el ALB recibe tráfico entrante desde internet hacia la VPC; los NAT solo permiten la salida hacia los proveedores y los servicios regionales (SQS, DynamoDB).
-- **Frontend en S3 privado + CloudFront.** Los archivos estáticos se distribuyen desde el borde y no pasan por el backend.
-- **Autenticación con Cognito**, y el backend verifica que el expediente pertenezca al psicólogo antes de devolver datos o notas. Se eligió en lugar de una autenticación propia, que implicaría más responsabilidad sobre contraseñas y sesiones.
-- **Backend en ECS con Fargate**, con una tarea de API y una de envío por zona y Auto Scaling. Evita operar servidores, a diferencia de EC2. La API escala según las solicitudes y el envío según los mensajes acumulados en la cola.
-- **RDS PostgreSQL Multi-AZ** para fichas, contactos, turnos y estado de los avisos. Una restricción de unicidad por psicólogo, fecha y hora (sobre franjas fijas) impide turnos superpuestos; la interfaz solo ayuda deshabilitando los horarios ocupados. Se prefirió el servicio administrado a PostgreSQL en EC2, donde habría que operar la réplica y la conmutación.
-- **DynamoDB** para las notas: tienen campos variables, se leen por expediente y nunca se buscan.
-- **Avisos con SQS** (una cola, un mensaje por canal). Al agendar, el turno y sus avisos pendientes se guardan en una sola transacción de PostgreSQL. Luego un proceso en segundo plano de la API los publica en la cola, y las tareas de envío los consumen y salen por el NAT hacia los proveedores. Cada canal conserva su estado (pendiente, enviado, fallido) y, si se agotan los reintentos, el psicólogo puede reenviar desde el turno. Así un turno no se pierde si falla un proveedor.
+- **Dos recorridos del navegador.** El frontend se descarga desde **CloudFront**, que lee de un bucket de **S3 privado** mediante Origin Access Control. Las llamadas a la API van por HTTPS al dominio público de la API (`/api`, con CORS si el origen es distinto), a través del **Internet Gateway** hasta el **ALB**. CloudFront es global y S3 es regional: el bucket queda dentro de la región y fuera de la VPC.
+- **VPC con dos zonas de disponibilidad.** Cada zona tiene una subred pública (con su NAT Gateway) y una privada (con el backend y la base). Un único Internet Gateway sirve tanto al ALB como a la salida.
+- **ALB público multi-zona.** Reparte las peticiones entre las tareas del backend de ambas zonas.
+- **Backend: un servicio ECS con Fargate y Auto Scaling**, con tareas en las subredes privadas de las dos zonas. Fargate evita administrar servidores; Auto Scaling ajusta las tareas a la carga.
+- **RDS PostgreSQL Multi-AZ**: instancia primaria y otra en espera con replicación sincrónica. Las tareas se conectan por el **endpoint de RDS**, un DNS que apunta a la primaria vigente, así que una conmutación no cambia la configuración (las conexiones abiertas se cortan y el backend debe volver a conectarse). Se prefirió al PostgreSQL en EC2 porque AWS opera la réplica, los respaldos y la conmutación.
+- **DynamoDB** para los datos por clave: servicio regional administrado, fuera de la VPC y dependencia lógica de ambas zonas. Su tráfico sale por el NAT de cada zona (un endpoint de VPC sería una alternativa).
+- **Salida a los servicios externos.** Cada tarea sale por el NAT de su zona, que permite conexiones iniciadas desde la VPC y sus respuestas, pero ninguna conexión nueva iniciada desde internet, y de ahí por el Internet Gateway hacia los microservicios A y B (HTTPS).
 
 ## Cómo se cumple cada requisito
 
 | Requisito | Cómo se satisface |
 |---|---|
-| Cargas variables | Auto Scaling de las tareas de API y envío, CloudFront para el frontend y SQS para absorber el pico de avisos al final de la jornada |
-| Alta disponibilidad | Dos zonas, una tarea de API y una de envío por zona, RDS Multi-AZ y un NAT por zona: si una zona cae, la otra sigue atendiendo y enviando avisos (con una breve pausa mientras RDS conmuta, si cae la zona de la primaria) |
+| Cargas variables | Auto Scaling del backend, ALB que reparte entre zonas y CloudFront para servir el frontend desde el borde |
+| Alta disponibilidad | Backend en dos zonas, ALB multi-zona, RDS Multi-AZ y un NAT por zona: si una zona cae, la otra atiende si tiene capacidad para la carga (con una breve pausa mientras RDS conmuta). Las llamadas síncronas a A y B dependen además de esos servicios |
 | Frontend en JavaScript | S3 + CloudFront, publicado por separado de la API |
-| Base relacional y no relacional | RDS PostgreSQL (fichas, turnos, avisos) y DynamoDB (notas) |
-| Dos servicios externos | Proveedores de correo y de WhatsApp, a los que se llega por el NAT |
-| Solución distribuida | CloudFront, SQS, DynamoDB y RDS Multi-AZ, servicios administrados repartidos entre zonas o capas |
+| Base relacional y no relacional | RDS PostgreSQL y DynamoDB |
+| Dos microservicios externos | El backend los consume por HTTPS desde ambas zonas, vía NAT |
+| Solución distribuida | Archivos en el borde (CloudFront), tareas en dos zonas, datos relacionales replicados entre zonas y DynamoDB regional |
 
 ## Límites
 
-Las sesiones de terapia tienen duración fija. Quedan fuera del alcance el diseño detallado de las pantallas, la normativa sobre datos de salud y el detalle de las APIs de los proveedores. Los tamaños de los recursos y el costo mensual están en [`costos.md`](costos.md).
+Quedan fuera el diseño de las pantallas, la autenticación, la normativa sobre los datos y el detalle de las APIs externas.
